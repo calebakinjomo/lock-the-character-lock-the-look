@@ -8,6 +8,7 @@ finish. Self-contained: no network, no secrets, no dependencies.
 """
 
 import os
+import tempfile
 
 ENTRY = (
     '1 REF SHEET: "Zola" front+3/4+back, 3 expressions, 3 poses; anchors: '
@@ -31,13 +32,26 @@ def main() -> None:
     # Gate self-check: the entry must be 1-1000 UTF-8 chars, not only whitespace.
     assert 1 <= len(ENTRY) <= 1000, "entry length out of gate"
     assert ENTRY.strip(), "entry is only whitespace"
+    data = ENTRY.encode("utf-8")  # fails loudly if the entry ever stops being UTF-8
     os.makedirs("/output", exist_ok=True)
     entry = "/output/entry.txt"
-    with open(entry, "w", encoding="utf-8") as f:
-        f.write(ENTRY)
-    # The grader reads entry.txt as another user (uid 65534): a plain open()
-    # on this VM leaves mode 0660, so set world-readable explicitly.
-    os.chmod(entry, 0o644)
+    # Atomic write: a crash mid-write must never leave a partial entry.txt.
+    fd, tmp = tempfile.mkstemp(dir="/output", prefix=".entry-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        # mkstemp leaves mode 0600 and the grader reads as another user
+        # (uid 65534), so set world-readable before the replace.
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, entry)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 if __name__ == "__main__":
